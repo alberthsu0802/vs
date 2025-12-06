@@ -1,0 +1,256 @@
+# Calorie Tracker Full Project (Backend + Frontend)
+# Copy this entire structure into your GitHub repo.
+
+
+========================
+backend/requirements.txt
+========================
+fastapi
+uvicorn[standard]
+python-dotenv
+requests
+pydantic
+
+
+========================
+backend/models.py
+========================
+from pydantic import BaseModel
+
+class NutritionRequest(BaseModel):
+    query: str
+
+class NutritionResponse(BaseModel):
+    name: str
+    calories: float
+    proteins: float
+    carbs: float
+    fats: float
+
+
+========================
+backend/providers.py
+========================
+import os
+import requests
+
+PROVIDER = os.getenv("NUTRITION_PROVIDER", "nutritionix")
+
+# Nutritionix
+NUTRITIONIX_URL = "https://trackapi.nutritionix.com/v2/natural/nutrients"
+NUTRITIONIX_APP_ID = os.getenv("NUTRITIONIX_APP_ID")
+NUTRITIONIX_API_KEY = os.getenv("NUTRITIONIX_API_KEY")
+
+
+def get_nutrition(query: str):
+    if PROVIDER == "nutritionix":
+        return nutritionix_lookup(query)
+    else:
+        raise ValueError("Unsupported provider")
+
+
+def nutritionix_lookup(query: str):
+    headers = {
+        "x-app-id": NUTRITIONIX_APP_ID,
+        "x-app-key": NUTRITIONIX_API_KEY,
+        "Content-Type": "application/json"
+    }
+    data = {"query": query}
+
+    response = requests.post(NUTRITIONIX_URL, json=data, headers=headers)
+    response.raise_for_status()
+    item = response.json()["foods"][0]
+
+    return {
+        "name": item.get("food_name"),
+        "calories": item.get("nf_calories", 0),
+        "proteins": item.get("nf_protein", 0),
+        "carbs": item.get("nf_total_carbohydrate", 0),
+        "fats": item.get("nf_total_fat", 0)
+    }
+
+
+========================
+backend/app.py
+========================
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from models import NutritionRequest, NutritionResponse
+from providers import get_nutrition
+
+app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+@app.post("/api/nutrition")
+def nutrition(body: NutritionRequest):
+    data = get_nutrition(body.query)
+    return data
+
+
+========================
+backend/render.yaml
+========================
+services:
+  - type: web
+    name: calorie-backend
+    rootDir: backend
+    env: python
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "uvicorn app:app --host 0.0.0.0 --port $PORT"
+    plan: free
+
+
+========================
+frontend/package.json
+========================
+{
+  "name": "calorie-tracker-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0",
+    "@vitejs/plugin-react": "^4.0.0"
+  }
+}
+
+
+========================
+frontend/vite.config.js
+========================
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+  resolve: { extensions: ['.js', '.jsx'] }
+})
+
+
+========================
+frontend/tsconfig.json
+========================
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": ["src/**/*"]
+}
+
+
+========================
+frontend/index.html
+========================
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Calorie Tracker App</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+
+
+========================
+frontend/src/main.jsx
+========================
+import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App.jsx";
+
+ReactDOM.createRoot(document.getElementById("root")).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+
+
+========================
+frontend/src/App.jsx
+========================
+import { useState } from "react";
+
+export default function App() {
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function searchFood() {
+    setLoading(true);
+    setError(null);
+    setResult(null);
+
+    try {
+      const res = await fetch(
+        "https://<YOUR_BACKEND_URL>/api/nutrition",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query }),
+        }
+      );
+
+      if (!res.ok) throw new Error("API error: " + res.status);
+      const data = await res.json();
+      setResult(data);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div style={{ padding: "32px", fontFamily: "Arial" }}>
+      <h1>Calorie Tracker — Nutrition Lookup</h1>
+
+      <input
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Enter a food name"
+        style={{ padding: "8px", width: "300px" }}
+      />
+
+      <button onClick={searchFood} style={{ padding: "8px 16px", marginLeft: "10px" }}>
+        Search
+      </button>
+
+      {loading && <p>Loading...</p>}
+      {error && <p style={{ color: "red" }}>{error}</p>}
+
+      {result && (
+        <pre style={{ marginTop: "20px" }}>{JSON.stringify(result, null, 2)}</pre>
+      )}
+    </div>
+  );
+}
+
+
+# END OF PROJECT FILES
